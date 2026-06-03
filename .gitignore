@@ -1,0 +1,16 @@
+# Binaries
+/miniproxy
+*.exe
+*.out
+
+# Test / coverage artifacts
+*.test
+coverage.out
+
+# Local env
+.env
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store

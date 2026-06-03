@@ -1,55 +1,66 @@
+// Command miniproxy is a small HTTP/HTTPS forward proxy.
+//
+// Run it and point your client (browser, curl, ...) at it:
+//
+//	go run .
+//	curl -x http://localhost:8080 http://example.com
+//	curl -x http://localhost:8080 https://example.com
+//
+// Configuration is read from the environment; see package config for the
+// available variables. The server shuts down gracefully on SIGINT/SIGTERM.
 package main
 
 import (
 	"context"
+	"errors"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
-	"backend/config"
-	"backend/routes"
-
-	"github.com/joho/godotenv"
+	"miniproxy/config"
+	"miniproxy/middleware"
+	"miniproxy/proxy"
 )
 
 func main() {
-	_ = godotenv.Load()
+	cfg := config.Load()
+	logger := log.New(os.Stdout, "[miniproxy] ", log.LstdFlags)
 
-	cfg := config.LoadConfig()
+	p := proxy.New(
+		proxy.WithLogger(logger),
+		proxy.WithDialTimeout(cfg.DialTimeout),
+	)
 
-	if err := config.InitDB(cfg); err != nil {
-		log.Fatalf("failed to init db: %v", err)
-	}
-
-	router := routes.SetupRoutes()
+	handler := middleware.Chain(p,
+		middleware.Recover(logger),
+		middleware.Logging(logger),
+	)
 
 	srv := &http.Server{
-		Addr:         ":" + cfg.Port,
-		Handler:      router,
-		ReadTimeout:  15 * time.Second,
-		WriteTimeout: 15 * time.Second,
-		IdleTimeout:  60 * time.Second,
+		Addr:              cfg.Addr,
+		Handler:           handler,
+		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+		IdleTimeout:       cfg.IdleTimeout,
 	}
 
 	go func() {
-		log.Printf("Server listening on :%s", cfg.Port)
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("server error: %v", err)
+		logger.Printf("forward proxy listening on %s", cfg.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Fatalf("server error: %v", err)
 		}
 	}()
 
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
-	log.Println("Shutting down server...")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	logger.Println("shutting down...")
+	ctx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
-		log.Fatalf("forced shutdown: %v", err)
+		logger.Fatalf("forced shutdown: %v", err)
 	}
-	log.Println("Server stopped")
+	logger.Println("stopped")
 }

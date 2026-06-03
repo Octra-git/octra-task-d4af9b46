@@ -1,27 +1,41 @@
+// Package config loads the proxy configuration from the environment.
+//
+// Every value has a sane default so the proxy runs out of the box with no
+// setup, while still being configurable for production deployments.
 package config
 
 import (
-	"database/sql"
-	"fmt"
-	"log"
 	"os"
+	"strconv"
+	"time"
 )
 
+// Config holds the runtime configuration for the proxy server.
 type Config struct {
-	Port        string
-	JWTSecret   string
-	DatabaseURL string
-	Env         string
+	// Addr is the address the proxy listens on, e.g. ":8080".
+	Addr string
+	// ReadHeaderTimeout bounds how long the server waits for request headers.
+	// It guards against slow-client (Slowloris) attacks. Full request/response
+	// read+write timeouts are intentionally left unset so long-lived CONNECT
+	// tunnels and streamed responses are not cut off mid-flight.
+	ReadHeaderTimeout time.Duration
+	// IdleTimeout is the maximum time to wait for the next request on a
+	// keep-alive connection.
+	IdleTimeout time.Duration
+	// DialTimeout bounds how long the proxy waits when connecting upstream.
+	DialTimeout time.Duration
+	// ShutdownTimeout bounds graceful shutdown.
+	ShutdownTimeout time.Duration
 }
 
-var DB *sql.DB
-
-func LoadConfig() *Config {
+// Load builds a Config from environment variables, falling back to defaults.
+func Load() *Config {
 	return &Config{
-		Port:        getEnv("PORT", "8080"),
-		JWTSecret:   getEnv("JWT_SECRET", "change-me-in-production"),
-		DatabaseURL: getEnv("DATABASE_URL", ""),
-		Env:         getEnv("APP_ENV", "development"),
+		Addr:              getEnv("PROXY_ADDR", ":8080"),
+		ReadHeaderTimeout: getDuration("PROXY_READ_HEADER_TIMEOUT", 10*time.Second),
+		IdleTimeout:       getDuration("PROXY_IDLE_TIMEOUT", 90*time.Second),
+		DialTimeout:       getDuration("PROXY_DIAL_TIMEOUT", 10*time.Second),
+		ShutdownTimeout:   getDuration("PROXY_SHUTDOWN_TIMEOUT", 10*time.Second),
 	}
 }
 
@@ -32,34 +46,17 @@ func getEnv(key, fallback string) string {
 	return fallback
 }
 
-func InitDB(cfg *Config) error {
-	if cfg.DatabaseURL == "" {
-		log.Println("No DATABASE_URL provided; running without DB")
-		return nil
+func getDuration(key string, fallback time.Duration) time.Duration {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback
 	}
-	db, err := sql.Open("postgres", cfg.DatabaseURL)
-	if err != nil {
-		return fmt.Errorf("open db: %w", err)
+	// Accept either a Go duration string ("30s") or a bare number of seconds.
+	if d, err := time.ParseDuration(v); err == nil {
+		return d
 	}
-	if err := db.Ping(); err != nil {
-		return fmt.Errorf("ping db: %w", err)
+	if secs, err := strconv.Atoi(v); err == nil {
+		return time.Duration(secs) * time.Second
 	}
-	DB = db
-
-	schema := `
-	CREATE TABLE IF NOT EXISTS users (
-		id SERIAL PRIMARY KEY,
-		email VARCHAR(255) UNIQUE NOT NULL,
-		password_hash VARCHAR(255) NOT NULL,
-		name VARCHAR(255),
-		role VARCHAR(50) DEFAULT 'user',
-		active BOOLEAN DEFAULT true,
-		created_at TIMESTAMP DEFAULT NOW(),
-		updated_at TIMESTAMP DEFAULT NOW()
-	);`
-	if _, err := db.Exec(schema); err != nil {
-		return fmt.Errorf("schema: %w", err)
-	}
-	log.Println("Database initialized")
-	return nil
+	return fallback
 }
