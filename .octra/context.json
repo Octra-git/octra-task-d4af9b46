@@ -1,0 +1,16 @@
+{
+  "context": "",
+  "history": [],
+  "manager": {
+    "id": "8022e061-eb08-4707-a16c-4ed5c0c0179e",
+    "role": "development"
+  },
+  "task_id": "d4af9b46-ff38-468d-ad37-dd10fb65b874",
+  "workers": [
+    {
+      "Role": "developer",
+      "Description": "Backend developer responsible for implementing the requested functionality",
+      "CustomPrompt": ""
+    }
+  ]
+}
